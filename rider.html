@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
-<head><script>window.__HASH='rider'</script>
+<head><script src="config.js"></script><script>window.__HASH='rider'</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>مشاوير – تطبيق توصيل أردني</title>
@@ -417,7 +417,32 @@ async get(){return mkSnap(this.run(),null)},
 onSnapshot(next){let prev=null;const me=this,f=()=>{const a=me.run(),s=mkSnap(a,prev);prev={};a.forEach(x=>{prev[x.p]=JSON.stringify(x.d)});next(s)};L.add(f);setTimeout(f,0);return()=>L.delete(f)}});
 const db={doc(p){return{id:p.split('/').pop(),path:p,async get(){const o=rd();return{id:p.split('/').pop(),exists:p in o,data:()=>o[p],metadata:{fromCache:false}}},async set(d){const o=rd();o[p]=J(d);wr(o);ping()},async update(d){const o=rd();if(!(p in o))throw{code:'invalid_argument',message:'missing doc'};o[p]=Object.assign({},o[p],J(d));wr(o);ping()},async delete(){const o=rd();delete o[p];wr(o);ping()},async acquire(op){const o=rd(),k='__lease/'+p,l=o[k];if(l&&l.exp>Date.now()&&l.h!==op.holder)return{acquired:false};o[k]={h:op.holder,exp:Date.now()+(op.ttlMs||30000)};wr(o);return{acquired:true,holder:op.holder}},onSnapshot(next){let prev='\u0000';const f=()=>{const o=rd(),j=String(JSON.stringify(o[p]));if(j!==prev){prev=j;next({id:p.split('/').pop(),exists:p in o,data:()=>o[p],metadata:{fromCache:false}})}};L.add(f);setTimeout(f,0);return()=>L.delete(f)},collection(c){return db.collection(p+'/'+c)}}},
 collection(c){return Object.assign(mkq(c,[]),{path:c,doc(id){return db.doc(c+'/'+(id||rid('d')))},async add(d){const r=db.doc(c+'/'+rid('d'));await r.set(d);return r}})}};return db}
-async function initDb(){try{if(window.__LOCAL){DB=localDb();DBM='local';return}if(window.__TESTDB){DB=window.__TESTDB;DBM='live';return}const u=window.claude&&window.claude.use?await Promise.race([window.claude.use('db'),new Promise(r=>setTimeout(()=>r(null),6000))]):null;if(u){DB=u;DBM='live';return}}catch(e){}DB=localDb();DBM='local'}
+
+
+/* قاعدة بيانات مشتركة بين الأجهزة: Firebase Realtime Database عبر REST بدون مكتبات */
+function rtdbDb(base){base=String(base).replace(/\/+$/,'');const L=new Set(),C={};let pend=0,sig='',ready=false;
+const key=p=>p.replace(/[^A-Za-z0-9_\-\/]/g,c=>'_'+c.charCodeAt(0).toString(16)+'_').replace(/\//g,'~');
+const http=(m,path,body)=>fetch(base+path+'.json',{method:m,body:body!==undefined?JSON.stringify(body):undefined});
+const fire=()=>{L.forEach(f=>{try{f()}catch(e){console.warn(e)}})};
+const colDocs=(c,o)=>Object.keys(o).filter(p=>p.startsWith(c+'/')&&p.slice(c.length+1).indexOf('/')<0);
+async function pull(){if(pend>0)return;try{const r=await http('GET','/docs');if(!r.ok)return;const j=(await r.json())||{},n={};for(const k in j){const e=j[k];if(e&&e.p){try{n[e.p]=JSON.parse(e.v)}catch(x){}}}if(pend>0)return;const s=JSON.stringify(n);ready=true;if(s!==sig){sig=s;for(const k in C)delete C[k];Object.assign(C,n);fire()}}catch(e){}}
+setInterval(()=>{if(!document.hidden)pull()},1500);try{document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()})}catch(e){}
+const after=()=>setTimeout(pull,350);
+async function put(p,d){pend++;C[p]=d;fire();try{await http('PUT','/docs/'+key(p),{p:p,v:JSON.stringify(d)})}finally{pend--;sig='';after()}}
+async function del(p){pend++;delete C[p];fire();try{await http('DELETE','/docs/'+key(p))}finally{pend--;sig='';after()}}
+const mkSnap=(a,prev)=>{const docs=a.map(x=>({id:x.p.split('/').pop(),exists:true,data:()=>x.d,metadata:{fromCache:false}}));return{docs,size:docs.length,empty:!docs.length,metadata:{fromCache:false},docChanges(){if(!prev)return docs.map((d,i)=>({type:'added',doc:d,oldIndex:-1,newIndex:i}));const ch=[];a.forEach((x,i)=>{const s=JSON.stringify(x.d);if(!(x.p in prev))ch.push({type:'added',doc:docs[i],oldIndex:-1,newIndex:i});else if(prev[x.p]!==s)ch.push({type:'modified',doc:docs[i],oldIndex:i,newIndex:i})});return ch}}};
+const mkq=(c,qs)=>({where(f,op,v){return mkq(c,qs.concat([['w',f,op,v]]))},orderBy(f,d){return mkq(c,qs.concat([['o',f,d||'asc']]))},limit(n){return mkq(c,qs.concat([['l',n]]))},
+run(){let a=colDocs(c,C).map(p=>({p,d:C[p]}));for(const q of qs){if(q[0]=='w'){const f=q[1],op=q[2],v=q[3];a=a.filter(x=>{const y=x.d[f];return op=='=='?y===v:op=='!='?y!==v:op=='in'?v.includes(y):op=='array-contains'?Array.isArray(y)&&y.includes(v):op=='<'?y<v:op=='<='?y<=v:op=='>'?y>v:op=='>='?y>=v:true})}}const ob=qs.find(q=>q[0]=='o');if(ob)a.sort((x,y)=>((x.d[ob[1]]>y.d[ob[1]])-(x.d[ob[1]]<y.d[ob[1]]))*(ob[2]=='desc'?-1:1));const li=qs.find(q=>q[0]=='l');if(li)a=a.slice(0,li[1]);return a},
+async get(){return mkSnap(this.run(),null)},
+onSnapshot(next){let prev=null;const me=this,f=()=>{const a=me.run(),s=mkSnap(a,prev);prev={};a.forEach(x=>{prev[x.p]=JSON.stringify(x.d)});next(s)};L.add(f);setTimeout(f,0);return()=>L.delete(f)}});
+const db={async ready(){for(let i=0;i<3;i++){try{const r=await Promise.race([http('GET','/docs'),new Promise((_,j)=>setTimeout(j,5000))]);if(r.ok){await pull();return true}}catch(e){}}return false},
+doc(p){return{id:p.split('/').pop(),path:p,async get(){await pull();return{id:p.split('/').pop(),exists:p in C,data:()=>C[p],metadata:{fromCache:false}}},async set(d){await put(p,J(d))},
+async update(d){if(!(p in C)){await pull();if(!(p in C))throw{code:'invalid_argument',message:'missing doc'}}pend++;try{let cur=C[p];try{const r=await http('GET','/docs/'+key(p));const e=await r.json();if(e&&e.v)cur=JSON.parse(e.v)}catch(x){}const nd=Object.assign({},cur,J(d));C[p]=nd;fire();await http('PUT','/docs/'+key(p),{p:p,v:JSON.stringify(nd)})}finally{pend--;sig='';after()}},
+async delete(){await del(p)},
+async acquire(op){const k='/leases/'+key(p),me=op.holder;try{const r=await http('GET',k),l=await r.json();if(l&&l.exp>Date.now()&&l.h!==me)return{acquired:false};await http('PUT',k,{h:me,exp:Date.now()+(op.ttlMs||30000)});await new Promise(r=>setTimeout(r,400));const r2=await http('GET',k),l2=await r2.json();return l2&&l2.h===me?{acquired:true,holder:me}:{acquired:false}}catch(e){return{acquired:true,holder:me}}},
+onSnapshot(next){let prev='\u0000';const f=()=>{const j=String(JSON.stringify(C[p]));if(j!==prev){prev=j;next({id:p.split('/').pop(),exists:p in C,data:()=>C[p],metadata:{fromCache:false}})}};L.add(f);setTimeout(f,0);return()=>L.delete(f)},collection(c){return db.collection(p+'/'+c)}}},
+collection(c){return Object.assign(mkq(c,[]),{path:c,doc(id){return db.doc(c+'/'+(id||rid('d')))},async add(d){const r=db.doc(c+'/'+rid('d'));await r.set(d);return r}})}};return db}
+async function initDb(){try{if(window.__LOCAL){DB=localDb();DBM='local';return}if(window.__TESTDB){DB=window.__TESTDB;DBM='live';return}if(window.__FBURL){const d=rtdbDb(window.__FBURL);if(await d.ready()){DB=d;DBM='live';return}}const u=window.claude&&window.claude.use?await Promise.race([window.claude.use('db'),new Promise(r=>setTimeout(()=>r(null),6000))]):null;if(u){DB=u;DBM='live';return}}catch(e){}DB=localDb();DBM='local'}
 const werr=e=>{toast(e&&e.code=='invalid_argument'?'ما عندك صلاحية الكتابة. اطلب صلاحية «مساهم» من صاحب الرابط':'ما زبط الحفظ، جرّب مرة ثانية')};
 const dset=(p,d)=>DB.doc(p).set(J(d)),dupd=(p,d)=>DB.doc(p).update(J(d)),ddel=p=>DB.doc(p).delete();
 function subCol(path,qs,cb){let c=DB.collection(path);for(const q of qs||[])c=c[q[0]].apply(c,q.slice(1));const u=c.onSnapshot(s=>cb(s.docs.map(d=>Object.assign({id:d.id},d.data())),s),e=>console.warn('db',e&&e.code));UNS.push(u);return u}
